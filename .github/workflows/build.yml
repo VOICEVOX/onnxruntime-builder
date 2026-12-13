@@ -35,6 +35,11 @@ on:
         type: boolean
         required: false
         default: false
+      build_webgpu:
+        description: "WebGPU版もビルドする"
+        type: boolean
+        required: false
+        default: false
 
 env:
   TARGET_LIBRARY: |-
@@ -57,49 +62,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ env.TARGET_LIBRARY }}-${{ env.ONNXRUNTIME_VERSION }}
+      matrix: ${{ steps.generate-matrix.outputs.matrix }}
     steps:
-      - name: Nop
-        run: ":"
-
-  # 他のリポジトリとは異なり、既存の同名のtag_nameがあることを許容する。
-  # 何故なら本リポジトリではリリースの差し替えを行うため。ゆえにimmutable releaseも使わない。
-  create-draft-release:
-    needs: config
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      # `RELEASE`がtrueなら、GitHub REST APIの`Release`オブジェクトの一部。falseならnull。
-      release: ${{ steps.create-draft-release.outputs.release || 'null' }}
-    steps:
-      - name: Create a tagless draft release
-        if: env.RELEASE == 'true'
-        id: create-draft-release
+      - name: Generate build matrix
+        id: generate-matrix
         run: |
-          name=${{ needs.config.outputs.tag }}
-          release=$(
-            gh api \
-              "/repos/$GITHUB_REPOSITORY/releases" \
-              --method POST \
-              -H 'Accept: application/vnd.github+json' \
-              -H 'X-GitHub-Api-Version: 2022-11-28' \
-              -f tag_name= \
-              -f "target_commitish=$GITHUB_SHA" \
-              -f name=$name \
-              -F draft=true \
-              -q '{ upload_url, id }'
-          )
-          echo "release=$release" >> "$GITHUB_OUTPUT"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  build-onnxruntime:
-    needs: create-draft-release
-    strategy:
-      fail-fast: false
-      matrix:
-        # TODO: 外せる`--compile_no_warning_as_error`は外す
-        include:
+          cat <<'YAML' > matrix.yml
+          # TODO: 外せる`--compile_no_warning_as_error`は外す
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-win-x64
             os: windows-2022
             spec_os: Windows
@@ -129,6 +98,7 @@ jobs:
               --cmake_extra_defines
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-win-x64-cuda
             os: windows-2022
             spec_os: Windows
@@ -204,6 +174,7 @@ jobs:
               "LLVM_TABLEGEN=$GITHUB_WORKSPACE/Windows_WebGPU_BuildTools/llvm-tblgen.exe"
               "CLANG_TABLEGEN=$GITHUB_WORKSPACE/Windows_WebGPU_BuildTools/clang-tblgen.exe"
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-linux-x64-webgpu
             os: ubuntu-22.04
             spec_os: Linux
@@ -215,6 +186,7 @@ jobs:
               --cmake_extra_defines
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-linux-x64
             os: ubuntu-22.04
             spec_os: Linux
@@ -280,6 +252,7 @@ jobs:
               --cmake_extra_defines
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-linux-arm64-cuda
             os: ubuntu-22.04-arm
             spec_os: Linux
@@ -339,6 +312,7 @@ jobs:
               CMAKE_OSX_DEPLOYMENT_TARGET=13.3
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-osx-x86_64-webgpu
             os: macos-15-intel
             spec_os: macOS
@@ -351,6 +325,7 @@ jobs:
               CMAKE_OSX_DEPLOYMENT_TARGET=13.3
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release
+            is_webgpu: true
           - artifact_name: ${{ inputs.target || 'onnxruntime' }}-android-x64
             os: ubuntu-22.04
             spec_os: Android
@@ -418,6 +393,53 @@ jobs:
               --cmake_extra_defines
               onnxruntime_BUILD_UNIT_TESTS=OFF
             release_config: Release-iphonesimulator
+          YAML
+
+          if ! ${{ inputs.build_webgpu == true }}; then
+            yq -i 'del(.[] | select(.is_webgpu == true))' matrix.yml
+          fi
+
+          matrix=$(yq -o=json -I=0 matrix.yml)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # 他のリポジトリとは異なり、既存の同名のtag_nameがあることを許容する。
+  # 何故なら本リポジトリではリリースの差し替えを行うため。ゆえにimmutable releaseも使わない。
+  create-draft-release:
+    needs: config
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      # `RELEASE`がtrueなら、GitHub REST APIの`Release`オブジェクトの一部。falseならnull。
+      release: ${{ steps.create-draft-release.outputs.release || 'null' }}
+    steps:
+      - name: Create a tagless draft release
+        if: env.RELEASE == 'true'
+        id: create-draft-release
+        run: |
+          name=${{ needs.config.outputs.tag }}
+          release=$(
+            gh api \
+              "/repos/$GITHUB_REPOSITORY/releases" \
+              --method POST \
+              -H 'Accept: application/vnd.github+json' \
+              -H 'X-GitHub-Api-Version: 2022-11-28' \
+              -f tag_name= \
+              -f "target_commitish=$GITHUB_SHA" \
+              -f name=$name \
+              -F draft=true \
+              -q '{ upload_url, id }'
+          )
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-onnxruntime:
+    needs: [config, create-draft-release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.config.outputs.matrix) }}
 
     env:
       # prefix usage: "", "arm-linux-gnueabihf-" => "gcc-8", "arm-linux-gnueabihf-gcc-8" (command name)
