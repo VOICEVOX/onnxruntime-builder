@@ -1097,7 +1097,14 @@ jobs:
 
   build-spec-table:
     needs: [config, create-draft-release, build-onnxruntime, build-xcframework, get-terms]
-    if: ${{ !cancelled() && !failure() }}
+    if: |
+      !cancelled()
+      && needs.build-onnxruntime.result == 'success'
+      && needs.get-terms.result == 'success'
+      && (
+        needs.config.outputs.build-ios == 'false'
+        || needs.build-xcframework.result == 'success'
+      )
     runs-on: ubuntu-22.04
     permissions:
       contents: write
