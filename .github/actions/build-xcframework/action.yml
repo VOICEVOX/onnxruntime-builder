@@ -56,8 +56,6 @@ runs:
     - name: '"onnxruntime" → "voicevox_onnxruntime"'
       if: inputs.target-library == 'voicevox_onnxruntime'
       shell: bash
-      env:
-        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         find ./xcframework -type f -exec sed -i '' s/onnxruntime/voicevox_onnxruntime/ {} +
 
