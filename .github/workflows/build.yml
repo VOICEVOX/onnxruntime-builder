@@ -965,7 +965,8 @@ jobs:
         if: needs.config.outputs.build-ios == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # NOTE: iOS無効時も後続へ正常に進めるため、処理をComposite Actionにまとめてステップ単位でスキップする。
+      # NOTE: ジョブをスキップすると後続の仕様表作成も実行されないため、iOS無効時もジョブを成功させる。
+      #       XCFramework作成をComposite Actionにまとめ、作成ステップだけをスキップする。
       - name: Build XCFramework
         if: needs.config.outputs.build-ios == 'true'
         id: build-xcframework
@@ -1144,7 +1145,7 @@ jobs:
             sleep 1
           done
 
-          echo "::error title=set-tag-name::Could not set 'tag_name'. Please set it manually"
+          echo "::error title=タグ設定エラー::Could not set 'tag_name'. Please set it manually"
           exit 1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

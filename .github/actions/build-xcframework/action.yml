@@ -46,14 +46,18 @@ runs:
 
     - name: Remove no version notation dylib
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         rm -f artifact/"$TARGET_LIBRARY"-x86_64-apple-ios/lib/*"$TARGET_LIBRARY".dylib
         rm -f artifact/"$TARGET_LIBRARY"-aarch64-apple-ios-sim/lib/*"$TARGET_LIBRARY".dylib
         rm -f artifact/"$TARGET_LIBRARY"-aarch64-apple-ios/lib/*"$TARGET_LIBRARY".dylib
 
     - name: '"onnxruntime" → "voicevox_onnxruntime"'
-      if: env.TARGET_LIBRARY == 'voicevox_onnxruntime'
+      if: inputs.target-library == 'voicevox_onnxruntime'
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         find ./xcframework -type f -exec sed -i '' s/onnxruntime/voicevox_onnxruntime/ {} +
 
@@ -67,6 +71,8 @@ runs:
 
     - name: Create aarch64 Framework
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         mkdir -p "Framework-aarch64"
         cp -vr xcframework/Frameworks/aarch64/ Framework-aarch64/
@@ -76,12 +82,16 @@ runs:
 
     - name: Change aarch64 @rpath
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         install_name_tool -id "@rpath/$TARGET_LIBRARY.framework/$TARGET_LIBRARY" \
           "Framework-aarch64/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
 
     - name: Create fat binary
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         mkdir -p "artifact/$TARGET_LIBRARY-sim"
         lipo -create "artifact/$TARGET_LIBRARY-x86_64-apple-ios/lib/$ONNXRUNTIME_BASENAME" \
@@ -90,6 +100,8 @@ runs:
 
     - name: Create sim Framework
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         mkdir -p "Framework-sim"
         cp -vr xcframework/Frameworks/sim/ Framework-sim/
@@ -98,12 +110,16 @@ runs:
 
     - name: Change sim @rpath
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         install_name_tool -id "@rpath/$TARGET_LIBRARY.framework/$TARGET_LIBRARY" \
           "Framework-sim/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
 
     - name: Create XCFramework
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         mkdir -p "artifact/$ONNXRUNTIME_BASENAME"
         xcodebuild -create-xcframework \
@@ -113,6 +129,8 @@ runs:
 
     - name: Archive artifact
       shell: bash
+      env:
+        TARGET_LIBRARY: ${{ inputs.target-library }}
       run: |
         cd "artifact/$ONNXRUNTIME_BASENAME"
         7z a "../../$RELEASE_NAME.zip" "$TARGET_LIBRARY.xcframework"
