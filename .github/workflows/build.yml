@@ -35,6 +35,31 @@ on:
         type: boolean
         required: false
         default: false
+      build_windows:
+        description: "Windows版をビルドする"
+        type: boolean
+        required: false
+        default: true
+      build_linux:
+        description: "Linux版をビルドする"
+        type: boolean
+        required: false
+        default: true
+      build_macos:
+        description: "macOS版をビルドする"
+        type: boolean
+        required: false
+        default: true
+      build_android:
+        description: "Android版をビルドする"
+        type: boolean
+        required: false
+        default: true
+      build_ios:
+        description: "iOS版をビルドする"
+        type: boolean
+        required: false
+        default: true
       build_webgpu:
         description: "WebGPU版もビルドする"
         type: boolean
@@ -62,6 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ env.TARGET_LIBRARY }}-${{ env.ONNXRUNTIME_VERSION }}
+      build-ios: ${{ github.event_name != 'workflow_dispatch' || inputs.build_ios }}
       matrix: ${{ steps.generate-matrix.outputs.matrix }}
     steps:
       - name: Generate build matrix
@@ -395,11 +421,26 @@ jobs:
             release_config: Release-iphonesimulator
           YAML
 
+          if ${{ github.event_name == 'workflow_dispatch' }}; then
+            yq -i '
+              del(.[] | select(
+                (.spec_os == "Windows" and ${{ inputs.build_windows == false }}) or
+                (.spec_os == "Linux" and ${{ inputs.build_linux == false }}) or
+                (.spec_os == "macOS" and ${{ inputs.build_macos == false }}) or
+                (.spec_os == "Android" and ${{ inputs.build_android == false }}) or
+                (.spec_os == "iOS" and ${{ inputs.build_ios == false }})
+              ))
+            ' matrix.yml
+          fi
           if ! ${{ inputs.build_webgpu == true }}; then
             yq -i 'del(.[] | select(.is_webgpu == true))' matrix.yml
           fi
 
           matrix=$(yq -o=json -I=0 matrix.yml)
+          if [ "$matrix" = '[]' ]; then
+            echo "::error title=ビルド対象エラー::少なくとも1つのOSを選択してください"
+            exit 1
+          fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   # 他のリポジトリとは異なり、既存の同名のtag_nameがあることを許容する。
@@ -913,7 +954,8 @@ jobs:
           files: ${{ env.RELEASE_NAME }}.tgz
 
   build-xcframework:
-    needs: [create-draft-release, build-onnxruntime]
+    needs: [config, create-draft-release, build-onnxruntime]
+    if: needs.config.outputs.build-ios == 'true'
     runs-on: macos-15
     permissions:
       contents: write
@@ -1053,6 +1095,14 @@ jobs:
 
   build-spec-table:
     needs: [config, create-draft-release, build-onnxruntime, build-xcframework, get-terms]
+    if: |
+      !cancelled()
+      && needs.build-onnxruntime.result == 'success'
+      && needs.get-terms.result == 'success'
+      && (
+        needs.config.outputs.build-ios == 'false'
+        || needs.build-xcframework.result == 'success'
+      )
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -1103,7 +1153,12 @@ jobs:
             cat <<EOF
             </tbody>
           </table>
-
+          EOF
+          )
+          if ${{ needs.config.outputs.build-ios == 'true' }}; then
+            release_notes+=$'\n\n'
+            release_notes+=$(
+              cat <<EOF
           ## XCFramework
 
           <table data-voicevox-onnxruntime-specs-format-version="1" data-voicevox-onnxruntime-specs-type="xcframeworks">
@@ -1125,7 +1180,8 @@ jobs:
             </tbody>
           </table>
           EOF
-          )
+            )
+          fi
           if [ "$TARGET_LIBRARY" = voicevox_onnxruntime ]; then
             release_notes+=$'\n\n' # NOTE: 2行なのはGFMで見た目が崩れるのを防ぐため
             release_notes+='<pre data-voicevox-onnxruntime-terms><code>'
@@ -1148,6 +1204,9 @@ jobs:
 
   set-tag-name:
     needs: [config, create-draft-release, build-spec-table]
+    # 間接依存のbuild-xcframeworkをスキップすると、直接依存がすべて成功しても暗黙のsuccess()でジョブが省略されることがある
+    # ref: https://github.com/actions/runner/issues/2205
+    if: ${{ !cancelled() && needs.build-spec-table.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
