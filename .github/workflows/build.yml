@@ -3,7 +3,7 @@
 #   a. create-draft-release: タグなしでdraft releaseを先に作成
 #   b. （VOICEVOX ONNX Runtimeのみ）利用規約を取得
 # 2. build-onnxruntime等: 各成果物をdraft releaseにアップロード
-# 3. b.と2.の情報から仕様表とreleaseのbodyを作成し、release時はbody更新後にtagを設定
+# 3. b.と2.の情報からreleaseのbodyを作成
 
 name: Build C++ Shared Library
 
@@ -953,9 +953,6 @@ jobs:
           upload-url: ${{ fromJson(needs.create-draft-release.outputs.release).upload_url }}
           files: ${{ env.RELEASE_NAME }}.tgz
 
-  # NOTE: このジョブをスキップすると、XCFrameworkの成果物名を参照する後続の仕様表作成ジョブもスキップされる。
-  #       iOSをビルドしない場合も他のOSの仕様表は必要なので、このジョブは実行し、各ステップをスキップする。
-  #       XCFrameworkの作成処理は、各ステップに同じ条件を書かずに済むようComposite Actionにまとめている。
   build-xcframework:
     needs: [config, create-draft-release, build-onnxruntime]
     runs-on: ${{ needs.config.outputs.build-ios == 'true' && 'macos-15' || 'ubuntu-22.04' }}
@@ -964,6 +961,7 @@ jobs:
     outputs:
       release-name: ${{ steps.build-xcframework.outputs.release-name }}
     steps:
+      # NOTE: ジョブごとスキップすると他のOSの仕様表も作れないため、iOS無効時はステップ単位でスキップする。
       - name: Checkout
         if: needs.config.outputs.build-ios == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1146,7 +1144,7 @@ jobs:
             sleep 1
           done
 
-          echo "::error title=タグ設定エラー::Could not set 'tag_name'. Please set it manually"
+          echo "::error title=タグ設定エラー::タグ名を設定できませんでした。手動で設定してください。"
           exit 1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
