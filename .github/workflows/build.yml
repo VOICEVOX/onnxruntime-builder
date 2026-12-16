@@ -953,6 +953,9 @@ jobs:
           upload-url: ${{ fromJson(needs.create-draft-release.outputs.release).upload_url }}
           files: ${{ env.RELEASE_NAME }}.tgz
 
+  # NOTE: このジョブをスキップすると、XCFrameworkの成果物名を参照する後続の仕様表作成ジョブもスキップされる。
+  #       iOSをビルドしない場合も他のOSの仕様表は必要なので、このジョブは実行し、各ステップをスキップする。
+  #       XCFrameworkの作成処理は、各ステップに同じ条件を書かずに済むようComposite Actionにまとめている。
   build-xcframework:
     needs: [config, create-draft-release, build-onnxruntime]
     runs-on: ${{ needs.config.outputs.build-ios == 'true' && 'macos-15' || 'ubuntu-22.04' }}
@@ -965,8 +968,6 @@ jobs:
         if: needs.config.outputs.build-ios == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # NOTE: ジョブをスキップすると後続の仕様表作成も実行されないため、iOS無効時もジョブを成功させる。
-      #       XCFramework作成をComposite Actionにまとめ、作成ステップだけをスキップする。
       - name: Build XCFramework
         if: needs.config.outputs.build-ios == 'true'
         id: build-xcframework
