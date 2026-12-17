@@ -1,0 +1,124 @@
+name: Build XCFramework
+description: iOS向けのXCFrameworkを作成する。
+
+inputs:
+  target-library:
+    required: true
+    description: 作成するライブラリ名。
+  version:
+    required: true
+    description: ONNX Runtimeのバージョン。
+
+outputs:
+  release-name:
+    description: リリースアセット名。
+    value: ${{ steps.gen-envs.outputs.release-name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Generate RELEASE_NAME and ONNXRUNTIME_BASENAME
+      id: gen-envs
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        ONNXRUNTIME_VERSION="${{ inputs.version }}"
+        RELEASE_NAME=$TARGET_LIBRARY-ios-xcframework-$ONNXRUNTIME_VERSION
+        echo "release-name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
+        echo "RELEASE_NAME=$RELEASE_NAME" >> "$GITHUB_ENV"
+        echo "ONNXRUNTIME_BASENAME=lib$TARGET_LIBRARY.$ONNXRUNTIME_VERSION.dylib" >> "$GITHUB_ENV"
+
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        name: ${{ inputs.target-library }}-ios-arm64
+        path: artifact/${{ inputs.target-library }}-aarch64-apple-ios
+
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        name: ${{ inputs.target-library }}-ios-sim-arm64
+        path: artifact/${{ inputs.target-library }}-aarch64-apple-ios-sim
+
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        name: ${{ inputs.target-library }}-ios-sim-x86_64
+        path: artifact/${{ inputs.target-library }}-x86_64-apple-ios
+
+    - name: Remove no version notation dylib
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        rm -f artifact/"$TARGET_LIBRARY"-x86_64-apple-ios/lib/*"$TARGET_LIBRARY".dylib
+        rm -f artifact/"$TARGET_LIBRARY"-aarch64-apple-ios-sim/lib/*"$TARGET_LIBRARY".dylib
+        rm -f artifact/"$TARGET_LIBRARY"-aarch64-apple-ios/lib/*"$TARGET_LIBRARY".dylib
+
+    - name: '"onnxruntime" → "voicevox_onnxruntime"'
+      if: inputs.target-library == 'voicevox_onnxruntime'
+      shell: bash
+      run: |
+        find ./xcframework -type f -exec sed -i '' s/onnxruntime/voicevox_onnxruntime/ {} +
+
+        for arch in aarch64 sim; do
+          mv xcframework/Frameworks/$arch/{,voicevox_}onnxruntime.framework
+
+          # CFBundleIdentifierにはアンダースコアを含められないが、実行ファイル名とモジュール名には含められる。
+          plutil -replace CFBundleIdentifier -string 'jp.hiroshiba.voicevox.voicevox-onnxruntime' \
+            "xcframework/Frameworks/$arch/voicevox_onnxruntime.framework/Info.plist"
+        done
+
+    - name: Create aarch64 Framework
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        mkdir -p "Framework-aarch64"
+        cp -vr xcframework/Frameworks/aarch64/ Framework-aarch64/
+
+        lipo -create "artifact/$TARGET_LIBRARY-aarch64-apple-ios/lib/$ONNXRUNTIME_BASENAME" \
+          -output "Framework-aarch64/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
+
+    - name: Change aarch64 @rpath
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        install_name_tool -id "@rpath/$TARGET_LIBRARY.framework/$TARGET_LIBRARY" \
+          "Framework-aarch64/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
+
+    - name: Create fat binary
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        mkdir -p "artifact/$TARGET_LIBRARY-sim"
+        lipo -create "artifact/$TARGET_LIBRARY-x86_64-apple-ios/lib/$ONNXRUNTIME_BASENAME" \
+          "artifact/$TARGET_LIBRARY-aarch64-apple-ios-sim/lib/$ONNXRUNTIME_BASENAME" \
+          -output "artifact/$TARGET_LIBRARY-sim/$TARGET_LIBRARY"
+
+    - name: Create sim Framework
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        mkdir -p "Framework-sim"
+        cp -vr xcframework/Frameworks/sim/ Framework-sim/
+        cp -v "artifact/$TARGET_LIBRARY-sim/$TARGET_LIBRARY" \
+          "Framework-sim/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
+
+    - name: Change sim @rpath
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        install_name_tool -id "@rpath/$TARGET_LIBRARY.framework/$TARGET_LIBRARY" \
+          "Framework-sim/$TARGET_LIBRARY.framework/$TARGET_LIBRARY"
+
+    - name: Create XCFramework
+      shell: bash
+      run: |
+        TARGET_LIBRARY="${{ inputs.target-library }}"
+        mkdir -p "artifact/$ONNXRUNTIME_BASENAME"
+        xcodebuild -create-xcframework \
+          -framework "Framework-sim/$TARGET_LIBRARY.framework" \
+          -framework "Framework-aarch64/$TARGET_LIBRARY.framework" \
+          -output "artifact/$ONNXRUNTIME_BASENAME/$TARGET_LIBRARY.xcframework"
+
+    - name: Archive artifact
+      shell: bash
+      run: |
+        cd "artifact/$ONNXRUNTIME_BASENAME"
+        7z a "../../$RELEASE_NAME.zip" "${{ inputs.target-library }}.xcframework"
